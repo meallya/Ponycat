@@ -286,7 +286,7 @@ export default function Island({
     }
     if (
       e.target.closest(
-        "button, textarea, input, .notes-list, .notes-date, .cal, .temp, .lyrics, .menu-bar, .controls, .chips, .settings-glass, .todo, .prayer, .notif-apps, .srch, .cv",
+        "button, textarea, input, .notes-list, .notes-date, .cal, .temp, .lyrics, .menu-bar, .controls, .chips, .settings-glass, .todo, .salat, .notif-apps, .srch, .cv",
       )
     ) {
       return;

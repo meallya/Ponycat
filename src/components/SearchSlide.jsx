@@ -168,7 +168,7 @@ export default function SearchSlide({ onFocusChange, onDone, focusSignal }) {
   const onFieldMouseDown = (e) => {
     const input = inputRef.current;
     if (!input) return;
-    if (document.activeElement === input) {
+    if (document.activeElement === input && document.hasFocus()) {
       if (e.target !== input) e.preventDefault(); // klik di ikon: input jangan kehilangan fokus
       return;
     }

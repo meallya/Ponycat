@@ -23,7 +23,7 @@ export default function ListSlide({
     const input = inputRef.current;
     if (!input) return;
     // Sudah fokus: biarkan klik berjalan normal (geser kursor, seleksi teks).
-    if (document.activeElement === input) return;
+    if (document.activeElement === input && document.hasFocus()) return;
     e.preventDefault();
     await window.island?.setFocusable(true);
     // Pakai ref, BUKAN e.currentTarget: setelah await, e.currentTarget sudah null,

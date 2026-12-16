@@ -269,6 +269,9 @@ function createWindow() {
 
   win.once("ready-to-show", () => win.showInactive());
 
+  // Blokir window.open di renderer (harus lewat openExternal)
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
   // Window hanya boleh fokus saat mengetik di slide Notes. Begitu kehilangan fokus,
   // kembali ke mode tidak-bisa-fokus supaya tidak mencuri fokus dari aplikasi lain.
   win.on("blur", () => {
@@ -453,6 +456,22 @@ function logIslandRect(reason) {
   );
 }
 
+// Buka URL eksternal di browser default (allowlist quran.com)
+const ALLOWED_EXTERNAL = ["https://quran.com", "https://quran.com/"];
+ipcMain.handle("island:open-external", (_event, url) => {
+  if (!url || typeof url !== "string") return { ok: false, error: "invalid_url" };
+  try {
+    const u = new URL(url);
+    const allowed = ALLOWED_EXTERNAL.some((a) => u.href.startsWith(a));
+    if (!allowed) return { ok: false, error: "not_allowed" };
+    const { shell } = require("electron");
+    shell.openExternal(url);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 // Dipakai slide Notes: window dibuat bisa fokus supaya keyboard berfungsi
 ipcMain.handle("island:focusable", (_event, focusable) => {
   if (!win) return false;
@@ -514,6 +533,13 @@ const tempDir = () => path.join(app.getPath("temp"), "dynamic-island-temp");
 // startDrag WAJIB punya ikon yang tidak kosong, jadi ikonnya disimpan saat file masuk
 const tempIcons = new Map(); // path -> NativeImage
 
+const { promises: fsPromises } = require("fs");
+
+// Penyimpanan file sementara (hapus saat app keluar)
+const tempDir = () => path.join(app.getPath("temp"), "dynamic-island-temp");
+// startDrag WAJIB punya ikon yang tidak kosong, jadi ikonnya disimpan saat file masuk
+const tempIcons = new Map(); // path -> NativeImage
+
 const insideTemp = (p) =>
   typeof p === "string" && path.resolve(p).startsWith(tempDir() + path.sep);
 
@@ -534,12 +560,19 @@ async function rememberIcon(dest) {
   }
 }
 
-function dirSize(p) {
-  const st = fs.statSync(p);
-  if (!st.isDirectory()) return st.size;
-  return fs
-    .readdirSync(p)
-    .reduce((sum, n) => sum + dirSize(path.join(p, n)), 0);
+async function dirSizeAsync(p) {
+  try {
+    const st = await fsPromises.stat(p);
+    if (!st.isDirectory()) return st.size;
+    const entries = await fsPromises.readdir(p);
+    let total = 0;
+    for (const n of entries) {
+      total += await dirSizeAsync(path.join(p, n));
+    }
+    return total;
+  } catch {
+    return 0;
+  }
 }
 
 function clearTemp() {
@@ -566,11 +599,12 @@ ipcMain.handle("temp:save", async (_event, name, bytes) => {
 // Cara baru: renderer mengirim path asli, main yang menyalin (file ATAU folder)
 ipcMain.handle("temp:add-path", async (_event, src) => {
   try {
-    const st = fs.statSync(src);
+    const st = await fsPromises.stat(src);
     const dest = tempSlot(path.basename(src));
-    fs.cpSync(src, dest, { recursive: true });
+    await fsPromises.cp(src, dest, { recursive: true });
     await rememberIcon(dest);
-    return { path: dest, isDir: st.isDirectory(), size: dirSize(dest) };
+    const size = await dirSizeAsync(dest);
+    return { path: dest, isDir: st.isDirectory(), size };
   } catch (e) {
     console.error("[temp:add-path]", e);
     return null;
