@@ -39,7 +39,9 @@ import {
   SLIDE_H,
 } from "../lib/layout.js";
 
-const SIZE_T = { duration: 0.36, ease: [0.22, 1, 0.36, 1] };
+// Ukuran notch mengikuti state compact/expanded dan berubah dengan gerak pegas
+// supaya bentuknya terasa bermorf saat menu atau fitur dibuka dan ditutup.
+const SIZE_T = { type: "spring", stiffness: 300, damping: 32, mass: 0.85 };
 const SLIDE_SNAP = { type: "spring", stiffness: 380, damping: 36, mass: 0.75 };
 // Cukup jauh di atas layar supaya bayangan notch (turun sampai ~26px) ikut tak terlihat saat tersembunyi
 const HIDDEN_Y = -72;
@@ -299,11 +301,19 @@ export default function Island({
       animate={{
         width: size.w,
         height: size.h,
+        borderBottomLeftRadius: expanded ? 26 : 16,
+        borderBottomRightRadius: expanded ? 26 : 16,
         y: hidden ? HIDDEN_Y : 0,
         scale: hidden ? HIDDEN_SCALE : 1,
         opacity: hidden ? 0 : 1,
       }}
-      transition={{ width: SIZE_T, height: SIZE_T, ...moveT }}
+      transition={{
+        width: SIZE_T,
+        height: SIZE_T,
+        borderBottomLeftRadius: SIZE_T,
+        borderBottomRightRadius: SIZE_T,
+        ...moveT,
+      }}
       style={{
         pointerEvents: hidden ? "none" : "auto",
         transformOrigin: "50% 0%",

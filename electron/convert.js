@@ -2,6 +2,7 @@
 // Konversi file & gambar di main process. Semua offline, tanpa web lain.
 //  - Gambar  : pakai `sharp`   (png, jpg, webp, avif, tiff, gif, svg) + `pdf-lib` untuk ke PDF
 //  - Dokumen : pakai LibreOffice (headless) kalau terpasang (docx, odt, rtf, txt, html, xlsx, csv, pptx, ...)
+//  - PDF     : ke gambar (png, jpg, jpeg) lewat pdfimg.js (pdfjs-dist + @napi-rs/canvas, di worker thread)
 // Hasil disimpan di <Downloads>/Converted.
 
 const { app, ipcMain, shell, nativeImage, dialog } = require("electron");
@@ -13,10 +14,13 @@ const { execFile, execFileSync } = require("child_process");
 const { pathToFileURL } = require("url");
 
 const MAX_BYTES = 500 * 1024 * 1024;
+// PDF ke gambar: satu file per halaman. Batas supaya folder Converted tidak penuh tanpa sengaja.
+const MAX_PDF_PAGES = 500;
 
 // ---------- Peta format ----------
 const IMG_IN = ["jpg", "png", "webp", "gif", "avif", "tiff", "svg"];
 const IMG_OUT = ["png", "jpg", "webp", "avif", "tiff", "gif", "pdf"];
+const PDF_OUT = ["png", "jpg", "jpeg"];
 const FAMILIES = {
   text: {
     in: ["doc", "docx", "odt", "rtf", "txt", "html"],
@@ -55,6 +59,7 @@ const norm = (ext) => {
 };
 
 function kindOf(ext) {
+  if (ext === "pdf") return "pdf";
   if (IMG_IN.includes(ext)) return "image";
   for (const [k, f] of Object.entries(FAMILIES))
     if (f.in.includes(ext)) return k;
@@ -86,6 +91,24 @@ function getPdfLib() {
     }
   }
   return _pdfLib;
+}
+
+// PDF -> gambar: butuh pdfjs-dist dan @napi-rs/canvas (npm i pdfjs-dist @napi-rs/canvas)
+let _pdfImg;
+function getPdfImg() {
+  if (_pdfImg === undefined) {
+    try {
+      require.resolve("pdfjs-dist/package.json");
+      require.resolve("@napi-rs/canvas");
+      _pdfImg = require("./pdfimg");
+    } catch (e) {
+      console.warn(
+        "[convert] PDF ke gambar butuh modul: npm i pdfjs-dist @napi-rs/canvas",
+      );
+      _pdfImg = null;
+    }
+  }
+  return _pdfImg;
 }
 
 let _soffice = null;
@@ -273,11 +296,23 @@ const outputDir = () => path.join(app.getPath("downloads"), "Converted");
 const insideOutput = (p) =>
   typeof p === "string" && path.resolve(p).startsWith(outputDir() + path.sep);
 
+const safeName = (base) =>
+  String(base || "file").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+
 function uniquePath(dir, base, ext) {
-  const safe = String(base || "file").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+  const safe = safeName(base);
   let p = path.join(dir, `${safe}.${ext}`);
   for (let i = 1; fs.existsSync(p); i++)
     p = path.join(dir, `${safe} (${i}).${ext}`);
+  return p;
+}
+
+// Folder baru untuk hasil PDF banyak halaman (nama folder di Windows tidak boleh diakhiri titik/spasi)
+function uniqueDir(dir, base) {
+  const safe = safeName(base).replace(/[. ]+$/, "") || "file";
+  let p = path.join(dir, safe);
+  for (let i = 1; fs.existsSync(p); i++) p = path.join(dir, `${safe} (${i})`);
+  fs.mkdirSync(p);
   return p;
 }
 
@@ -296,7 +331,7 @@ const icons = new Map();
 async function rememberIcon(p, ext) {
   try {
     let icon = null;
-    if (ext === "png" || ext === "jpg") {
+    if (ext === "png" || ext === "jpg" || ext === "jpeg") {
       icon = nativeImage.createFromPath(p);
       if (!icon.isEmpty()) icon = icon.resize({ width: 64 });
     }
@@ -339,6 +374,9 @@ function describe(p) {
   if (kind === "image") {
     if (!getSharp()) return { ...info, reason: "needs-sharp" };
     targets = IMG_OUT.filter((t) => t !== "pdf" || getPdfLib());
+  } else if (kind === "pdf") {
+    if (!getPdfImg()) return { ...info, reason: "needs-pdf" };
+    targets = PDF_OUT;
   } else {
     if (!officeFor(kind) && !findSoffice())
       return { ...info, reason: "needs-libreoffice" };
@@ -490,18 +528,79 @@ const REASON_TEXT = {
   unsupported: "Format belum didukung",
   "needs-libreoffice": "Butuh Office atau LibreOffice",
   "needs-sharp": "Modul sharp belum terpasang",
+  "needs-pdf": "Modul PDF belum terpasang",
 };
 
+// Hasil PDF banyak halaman: path halaman pertama -> semua halaman, supaya satu seretan membawa semuanya
+const groups = new Map();
+
+// Galat yang wajar (PDF berpassword, rusak, terlalu banyak halaman) cukup tampil di UI, tidak perlu stack trace di konsol
+const expected = (msg) => Object.assign(new Error(msg), { expected: true });
+const isExpected = (e) =>
+  Boolean(e && (e.expected || (e.name === "PdfError" && e.code !== "failed")));
+
+// PDF -> gambar. Satu halaman jadi satu file; banyak halaman jadi folder berisi nama-1, nama-2, ...
+async function pdfToImages(info, target, dir, progress) {
+  const { renderPdf } = getPdfImg();
+  const base = path.basename(info.name, path.extname(info.name));
+  const files = [];
+  let folder = null;
+  let single = false;
+  try {
+    await renderPdf({
+      file: info.path,
+      format: target,
+      onPage: async ({ page, pages, data }) => {
+        if (page === 1) {
+          if (pages > MAX_PDF_PAGES)
+            throw expected(`PDF lebih dari ${MAX_PDF_PAGES} halaman`);
+          single = pages === 1;
+          if (!single) folder = uniqueDir(dir, base);
+        }
+        const file = single
+          ? uniquePath(dir, base, target)
+          : path.join(
+              folder,
+              `${safeName(base)}-${String(page).padStart(String(pages).length, "0")}.${target}`,
+            );
+        await fs.promises.writeFile(file, data);
+        files.push(file);
+        progress(page, pages);
+      },
+    });
+    if (!files.length) throw expected("PDF tidak berisi halaman");
+  } catch (e) {
+    // Buang hasil setengah jadi
+    try {
+      if (folder) fs.rmSync(folder, { recursive: true, force: true });
+      else for (const f of files) fs.rmSync(f, { force: true });
+    } catch {
+      // abaikan
+    }
+    throw e;
+  }
+  return { files, folder };
+}
+
 async function runJob(job, send) {
-  const target = norm(job && job.target);
+  // "jpeg" dipertahankan sebagai tujuan sendiri (PDF -> .jpeg); norm() akan mengubahnya jadi "jpg"
+  const rawTarget = String((job && job.target) || "")
+    .replace(/^\./, "")
+    .toLowerCase();
+  const target = rawTarget === "jpeg" ? "jpeg" : norm(rawTarget);
   const results = [];
   const fail = (id, error) => {
     const r = { id, status: "error", error: String(error).slice(0, 200) };
     results.push(r);
     send(r);
   };
-  const done = (id, out) => {
-    const r = { id, status: "done", out, outName: path.basename(out) };
+  const done = (id, out, outName) => {
+    const r = {
+      id,
+      status: "done",
+      out,
+      outName: outName || path.basename(out),
+    };
     results.push(r);
     send(r);
   };
@@ -551,6 +650,29 @@ async function runJob(job, send) {
     send({ id: it.id, status: "run" });
     try {
       const { path: src, ext, name, kind } = it.info;
+      if (kind === "pdf") {
+        const res = await pdfToImages(it.info, target, dir, (page, pages) => {
+          if (pages > 1)
+            send({
+              id: it.id,
+              status: "run",
+              outName: `Halaman ${page}/${pages}`,
+            });
+        });
+        const first = res.files[0];
+        await rememberIcon(first, target);
+        if (res.files.length > 1) {
+          groups.set(first, res.files);
+          done(
+            it.id,
+            first,
+            `${path.basename(res.folder)} · ${res.files.length} gambar`,
+          );
+        } else {
+          done(it.id, first);
+        }
+        continue;
+      }
       const out = uniquePath(
         dir,
         path.basename(name, path.extname(name)),
@@ -565,7 +687,7 @@ async function runJob(job, send) {
       await rememberIcon(out, target);
       done(it.id, out);
     } catch (e) {
-      console.error("[convert:run]", e);
+      if (!isExpected(e)) console.error("[convert:run]", e);
       fail(it.id, e.message || "Gagal");
     }
   }
@@ -614,6 +736,7 @@ function registerConvert({ getWin }) {
         ...IMG_IN,
         "jpeg",
         "tif",
+        "pdf",
         ...Object.values(FAMILIES).flatMap((f) => f.in),
         "htm",
       ];
@@ -621,7 +744,7 @@ function registerConvert({ getWin }) {
         title: "Pilih file untuk dikonversi",
         properties: ["openFile", "multiSelections"],
         filters: [
-          { name: "Gambar & dokumen", extensions: exts },
+          { name: "Gambar, dokumen & PDF", extensions: exts },
           { name: "Semua file", extensions: ["*"] },
         ],
       };
@@ -656,7 +779,10 @@ function registerConvert({ getWin }) {
       if (!insideOutput(p) || !fs.existsSync(p)) return;
       let icon = icons.get(p);
       if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(p);
-      event.sender.startDrag({ file: p, icon });
+      const group = (groups.get(p) || []).filter((f) => fs.existsSync(f));
+      event.sender.startDrag(
+        group.length > 1 ? { file: p, files: group, icon } : { file: p, icon },
+      );
     } catch (e) {
       console.error("[convert:start-drag]", e);
     }
