@@ -28,8 +28,9 @@ export default function ListSlide({
     await window.island?.setFocusable(true);
     // Pakai ref, BUKAN e.currentTarget: setelah await, e.currentTarget sudah null,
     // sehingga .focus() lama selalu error dan input tidak pernah bisa diketik.
-    input.focus();
-    onFocusChange?.(true);
+    input.focus({ preventScroll: true });
+    // Hanya set pinned kalau fokus benar-benar berhasil
+    if (document.activeElement === input) onFocusChange?.(true);
   };
 
   return (

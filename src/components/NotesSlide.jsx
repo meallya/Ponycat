@@ -28,7 +28,7 @@ export default function NotesSlide({
     await window.island?.setFocusable(true)
     const el = ref.current
     if (!el) return
-    el.focus()
+    el.focus({ preventScroll: true })
     el.setSelectionRange(el.value.length, el.value.length)
   }
 

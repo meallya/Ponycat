@@ -151,7 +151,8 @@ export default function SearchSlide({ onFocusChange, onDone, focusSignal }) {
   const grabKeyboard = async () => {
     await window.island?.setFocusable(true);
     inputRef.current?.focus({ preventScroll: true });
-    onFocusChange?.(true);
+    // Hanya set pinned kalau fokus benar-benar berhasil
+    if (document.activeElement === inputRef.current) onFocusChange?.(true);
     window.island?.apps
       ?.list()
       .then(setApps)
