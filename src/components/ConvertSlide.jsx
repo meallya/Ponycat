@@ -9,6 +9,7 @@ const REASON = {
   unsupported: "Format belum didukung",
   "needs-libreoffice": "Butuh Office atau LibreOffice",
   "needs-sharp": "Modul sharp belum terpasang",
+  "needs-pdf": "Modul PDF belum terpasang",
 };
 
 function fmtSize(n) {
@@ -23,7 +24,8 @@ function Row({ it, cv }) {
   let meta = fmtSize(it.size);
   if (blocked) meta = REASON[it.reason] || "Tidak didukung";
   else if (it.status === "wait") meta = "Menunggu…";
-  else if (it.status === "run") meta = "Memproses…";
+  else if (it.status === "run")
+    meta = it.outName || "Memproses…"; // PDF: "Halaman 3/12"
   else if (it.status === "done") meta = it.outName;
   else if (it.status === "error") meta = it.error || "Gagal";
 
@@ -108,8 +110,8 @@ export default function ConvertSlide() {
           <IconMenuConvert size={26} />
           <b>Seret file ke sini untuk dikonversi</b>
           <span>
-            Gambar (PNG, JPG, WEBP, AVIF, GIF, TIFF, SVG) dan dokumen (DOCX,
-            XLSX, PPTX, TXT, …)
+            Gambar (PNG, JPG, WEBP, AVIF, GIF, TIFF, SVG), dokumen (DOCX, XLSX,
+            PPTX, TXT, …), dan PDF (ke PNG/JPG/JPEG)
           </span>
           <button type="button" className="cv-chip cv-pick" onClick={cv.pick}>
             Pilih file…
