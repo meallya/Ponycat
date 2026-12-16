@@ -104,6 +104,23 @@ export function useTimer(onDone) {
     return () => clearInterval(id)
   }, [running, advance])
 
+  // Reset count harian saat lewat tengah malam (app bisa jalan terus tanpa restart)
+  useEffect(() => {
+    const checkMidnight = () => {
+      const store = JSON.parse(localStorage.getItem(STORE_KEY) || '{}')
+      if (store.date && store.date !== todayKey()) {
+        // Tanggal berubah: reset count
+        saveStore(store.plan || 'classic', 0)
+        setCount(0)
+        pomo.current.count = 0
+      }
+    }
+    // Cek tiap menit
+    const id = setInterval(checkMidnight, 60000)
+    checkMidnight() // cek saat mount
+    return () => clearInterval(id)
+  }, [])
+
   const toggle = useCallback(() => {
     if (running) {
       setRunning(false)

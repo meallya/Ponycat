@@ -673,6 +673,7 @@ if (gotLock)
     globalShortcut.register("Control+Alt+F", () => {
       if (win && !win.isDestroyed()) win.webContents.send("island:perf-toggle");
     });
+    globalShortcut.register("Control+Alt+Q", () => app.quit());
 
     // Pintasan global: buka island langsung ke pencarian aplikasi
     const searchKey = "Control+Alt+Space";

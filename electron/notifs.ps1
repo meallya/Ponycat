@@ -128,9 +128,9 @@ while ($true) {
             } catch {}
         }
 
-        # urutkan: whatsapp/telegram/gmail dulu, lalu terbaru
+        # urutkan: whatsapp/telegram/gmail dulu (prio ASC), lalu terbaru (time DESC)
         $prio = @{ whatsapp = 0; telegram = 1; gmail = 2; other = 3 }
-        $items = $items | Sort-Object { $prio[$_.app] }, { $_.time } -Descending
+        $items = $items | Sort-Object { $prio[$_.app] } | Sort-Object { $_.time } -Descending
 
         $sig = ($items | ForEach-Object { "$($_.id):$($_.from)" }) -join '|'
         if ($sig -ne $lastSig) {
