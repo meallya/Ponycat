@@ -35,6 +35,12 @@ contextBridge.exposeInMainWorld("island", {
     return () => ipcRenderer.removeListener("island:perf-toggle", handler);
   },
 
+  // Debug API (notch click bug investigation)
+  debug: {
+    beat: (data) => ipcRenderer.invoke("island:debug:beat", data),
+    log: (msg) => ipcRenderer.send("island:debug:log", msg),
+  },
+
   media: {
     get: () => ipcRenderer.invoke("media:get"),
     command: (cmd) => ipcRenderer.send("media:command", cmd),

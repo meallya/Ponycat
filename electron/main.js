@@ -19,6 +19,28 @@ const foreground = require("./foreground");
 require("./compass"); // compas
 const { registerConvert } = require("./convert"); // konversi file & gambar
 
+// ---------- Logger (debug notch click bug) ----------
+const LOG_FILE = () => path.join(app.getPath("userData"), "ponycat-debug.log");
+const MAX_LOG_SIZE = 2 * 1024 * 1024; // 2 MB
+
+function rotateLogIfNeeded() {
+  try {
+    const st = fs.statSync(LOG_FILE());
+    if (st.size > MAX_LOG_SIZE) {
+      const backup = LOG_FILE() + ".old";
+      fs.renameSync(LOG_FILE(), backup);
+    }
+  } catch {}
+}
+
+function logToFile(msg) {
+  rotateLogIfNeeded();
+  const line = `${new Date().toISOString()} ${msg}\n`;
+  try {
+    fs.appendFileSync(LOG_FILE(), line, "utf8");
+  } catch {}
+}
+
 const isDev = process.env.DEV === "1";
 
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -127,6 +149,9 @@ let beats = 0;
 function setIgnore(ignore) {
   if (!win || win.isDestroyed()) return;
   win.setIgnoreMouseEvents(ignore, { forward: true });
+  if (ignore !== lastIgnore) {
+    logToFile(`setIgnoreMouseEvents ignore=${ignore} (was ${lastIgnore})`);
+  }
   lastIgnore = ignore;
 }
 
@@ -156,10 +181,20 @@ function cursorTick() {
   // jadi tombol jendela di pojok atas aplikasi lain tetap bisa diklik.
   const ignore = !inside;
   if (ignore !== lastIgnore || beats === 0) {
+    if (beats === 0 && ignore === lastIgnore) {
+      logToFile(`cursorTick reassert ignore=${ignore} beats=0`);
+    }
     setIgnore(ignore);
   }
 
   if (inside !== lastHover || zone !== lastZone || beats === 0) {
+    if (inside !== lastHover || zone !== lastZone) {
+      logToFile(
+        `cursorTick hover=${inside} zone=${zone} (was hover=${lastHover} zone=${lastZone})`,
+      );
+    } else if (beats === 0) {
+      logToFile(`cursorTick reassert hover=${inside} zone=${zone} beats=0`);
+    }
     lastHover = inside;
     lastZone = zone;
     if (win.webContents && !win.webContents.isDestroyed()) {
@@ -188,6 +223,7 @@ function healWindow() {
   lastIgnore = null;
   lastHover = false;
   lastZone = false;
+  logToFile("healWindow called");
 }
 
 function createWindow() {
@@ -252,18 +288,26 @@ function createWindow() {
     win.webContents.reload();
   };
   let stuck = false;
-  win.webContents.on("render-process-gone", () => setTimeout(reload, 500));
+  win.webContents.on("render-process-gone", (e, details) => {
+    logToFile(
+      `child-process-gone reason=${details?.reason} exitCode=${details?.exitCode}`,
+    );
+    setTimeout(reload, 500);
+  });
   win.webContents.on("unresponsive", () => {
     stuck = true;
+    logToFile("renderer unresponsive");
     setTimeout(() => stuck && reload(), 8000);
   });
   win.webContents.on("responsive", () => {
     stuck = false;
+    logToFile("renderer responsive");
   });
   win.webContents.on("did-finish-load", () => {
     // Setelah dimuat ulang, kirim lagi status kursor terkini
     lastHover = !lastHover;
     lastZone = !lastZone;
+    logToFile("did-finish-load");
   });
 }
 
@@ -372,10 +416,42 @@ ipcMain.on("island:bounds", (_event, r) => {
     y: Number(r.y) || 0,
     hidden: Boolean(r.hidden),
   };
+  logIslandRect("bounds");
 });
 
 // Dipertahankan supaya preload lama tidak error; tidak melakukan apa pun.
 ipcMain.on("island:ignore-mouse", () => {});
+
+// ---------- Debug IPC (notch click bug) ----------
+ipcMain.handle("island:debug:beat", (_event, data) => {
+  if (!data || typeof data !== "object") return;
+  const {
+    expanded,
+    hidden,
+    pinned,
+    hovered,
+    zone,
+    popup,
+    slideId,
+    fg,
+    frames,
+    heapMB,
+  } = data;
+  logToFile(
+    `beat expanded=${expanded} hidden=${hidden} pinned=${pinned} hovered=${hovered} zone=${zone} popup=${popup} slide=${slideId} fg=${fg} frames=${frames} heapMB=${heapMB}`,
+  );
+});
+
+ipcMain.on("island:debug:log", (_event, msg) => {
+  if (typeof msg !== "string") return;
+  logToFile(msg);
+});
+
+function logIslandRect(reason) {
+  logToFile(
+    `islandRect w=${islandRect.w} h=${islandRect.h} y=${islandRect.y} hidden=${islandRect.hidden} ignore=${lastIgnore} reason=${reason}`,
+  );
+}
 
 // Dipakai slide Notes: window dibuat bisa fokus supaya keyboard berfungsi
 ipcMain.handle("island:focusable", (_event, focusable) => {
