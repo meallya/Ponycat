@@ -459,7 +459,8 @@ function logIslandRect(reason) {
 // Buka URL eksternal di browser default (allowlist quran.com)
 const ALLOWED_EXTERNAL = ["https://quran.com", "https://quran.com/"];
 ipcMain.handle("island:open-external", (_event, url) => {
-  if (!url || typeof url !== "string") return { ok: false, error: "invalid_url" };
+  if (!url || typeof url !== "string")
+    return { ok: false, error: "invalid_url" };
   try {
     const u = new URL(url);
     const allowed = ALLOWED_EXTERNAL.some((a) => u.href.startsWith(a));
@@ -534,11 +535,6 @@ const tempDir = () => path.join(app.getPath("temp"), "dynamic-island-temp");
 const tempIcons = new Map(); // path -> NativeImage
 
 const { promises: fsPromises } = require("fs");
-
-// Penyimpanan file sementara (hapus saat app keluar)
-const tempDir = () => path.join(app.getPath("temp"), "dynamic-island-temp");
-// startDrag WAJIB punya ikon yang tidak kosong, jadi ikonnya disimpan saat file masuk
-const tempIcons = new Map(); // path -> NativeImage
 
 const insideTemp = (p) =>
   typeof p === "string" && path.resolve(p).startsWith(tempDir() + path.sep);
