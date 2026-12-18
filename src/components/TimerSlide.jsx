@@ -36,7 +36,7 @@ export default function TimerSlide({ timer }) {
   // baru berfungsi setelah window dibuat focusable, sama seperti slide Notes.
   const grabKeyboard = async () => {
     await window.island?.setFocusable?.(true);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   const openEditor = async () => {
@@ -52,7 +52,7 @@ export default function TimerSlide({ timer }) {
 
   useEffect(() => {
     if (editing) {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
       inputRef.current?.select();
     }
   }, [editing]);

@@ -19,6 +19,28 @@ const foreground = require("./foreground");
 require("./compass"); // compas
 const { registerConvert } = require("./convert"); // konversi file & gambar
 
+// ---------- Logger (debug notch click bug) ----------
+const LOG_FILE = () => path.join(app.getPath("userData"), "ponycat-debug.log");
+const MAX_LOG_SIZE = 2 * 1024 * 1024; // 2 MB
+
+function rotateLogIfNeeded() {
+  try {
+    const st = fs.statSync(LOG_FILE());
+    if (st.size > MAX_LOG_SIZE) {
+      const backup = LOG_FILE() + ".old";
+      fs.renameSync(LOG_FILE(), backup);
+    }
+  } catch {}
+}
+
+function logToFile(msg) {
+  rotateLogIfNeeded();
+  const line = `${new Date().toISOString()} ${msg}\n`;
+  try {
+    fs.appendFileSync(LOG_FILE(), line, "utf8");
+  } catch {}
+}
+
 const isDev = process.env.DEV === "1";
 
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -127,6 +149,9 @@ let beats = 0;
 function setIgnore(ignore) {
   if (!win || win.isDestroyed()) return;
   win.setIgnoreMouseEvents(ignore, { forward: true });
+  if (ignore !== lastIgnore) {
+    logToFile(`setIgnoreMouseEvents ignore=${ignore} (was ${lastIgnore})`);
+  }
   lastIgnore = ignore;
 }
 
@@ -156,10 +181,20 @@ function cursorTick() {
   // jadi tombol jendela di pojok atas aplikasi lain tetap bisa diklik.
   const ignore = !inside;
   if (ignore !== lastIgnore || beats === 0) {
+    if (beats === 0 && ignore === lastIgnore) {
+      logToFile(`cursorTick reassert ignore=${ignore} beats=0`);
+    }
     setIgnore(ignore);
   }
 
   if (inside !== lastHover || zone !== lastZone || beats === 0) {
+    if (inside !== lastHover || zone !== lastZone) {
+      logToFile(
+        `cursorTick hover=${inside} zone=${zone} (was hover=${lastHover} zone=${lastZone})`,
+      );
+    } else if (beats === 0) {
+      logToFile(`cursorTick reassert hover=${inside} zone=${zone} beats=0`);
+    }
     lastHover = inside;
     lastZone = zone;
     if (win.webContents && !win.webContents.isDestroyed()) {
@@ -188,6 +223,7 @@ function healWindow() {
   lastIgnore = null;
   lastHover = false;
   lastZone = false;
+  logToFile("healWindow called");
 }
 
 function createWindow() {
@@ -233,6 +269,9 @@ function createWindow() {
 
   win.once("ready-to-show", () => win.showInactive());
 
+  // Blokir window.open di renderer (harus lewat openExternal)
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
   // Window hanya boleh fokus saat mengetik di slide Notes. Begitu kehilangan fokus,
   // kembali ke mode tidak-bisa-fokus supaya tidak mencuri fokus dari aplikasi lain.
   win.on("blur", () => {
@@ -252,18 +291,26 @@ function createWindow() {
     win.webContents.reload();
   };
   let stuck = false;
-  win.webContents.on("render-process-gone", () => setTimeout(reload, 500));
+  win.webContents.on("render-process-gone", (e, details) => {
+    logToFile(
+      `child-process-gone reason=${details?.reason} exitCode=${details?.exitCode}`,
+    );
+    setTimeout(reload, 500);
+  });
   win.webContents.on("unresponsive", () => {
     stuck = true;
+    logToFile("renderer unresponsive");
     setTimeout(() => stuck && reload(), 8000);
   });
   win.webContents.on("responsive", () => {
     stuck = false;
+    logToFile("renderer responsive");
   });
   win.webContents.on("did-finish-load", () => {
     // Setelah dimuat ulang, kirim lagi status kursor terkini
     lastHover = !lastHover;
     lastZone = !lastZone;
+    logToFile("did-finish-load");
   });
 }
 
@@ -372,10 +419,59 @@ ipcMain.on("island:bounds", (_event, r) => {
     y: Number(r.y) || 0,
     hidden: Boolean(r.hidden),
   };
+  logIslandRect("bounds");
 });
 
 // Dipertahankan supaya preload lama tidak error; tidak melakukan apa pun.
 ipcMain.on("island:ignore-mouse", () => {});
+
+// ---------- Debug IPC (notch click bug) ----------
+ipcMain.handle("island:debug:beat", (_event, data) => {
+  if (!data || typeof data !== "object") return;
+  const {
+    expanded,
+    hidden,
+    pinned,
+    hovered,
+    zone,
+    popup,
+    slideId,
+    fg,
+    frames,
+    heapMB,
+  } = data;
+  logToFile(
+    `beat expanded=${expanded} hidden=${hidden} pinned=${pinned} hovered=${hovered} zone=${zone} popup=${popup} slide=${slideId} fg=${fg} frames=${frames} heapMB=${heapMB}`,
+  );
+});
+
+ipcMain.on("island:debug:log", (_event, msg) => {
+  if (typeof msg !== "string") return;
+  logToFile(msg);
+});
+
+function logIslandRect(reason) {
+  logToFile(
+    `islandRect w=${islandRect.w} h=${islandRect.h} y=${islandRect.y} hidden=${islandRect.hidden} ignore=${lastIgnore} reason=${reason}`,
+  );
+}
+
+// Buka URL eksternal di browser default (allowlist quran.com)
+const ALLOWED_EXTERNAL = ["https://quran.com", "https://quran.com/"];
+ipcMain.handle("island:open-external", (_event, url) => {
+  if (!url || typeof url !== "string")
+    return { ok: false, error: "invalid_url" };
+  try {
+    const u = new URL(url);
+    const allowed = ALLOWED_EXTERNAL.some((a) => u.href.startsWith(a));
+    if (!allowed) return { ok: false, error: "not_allowed" };
+    const { shell } = require("electron");
+    shell.openExternal(url);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
 
 // Dipakai slide Notes: window dibuat bisa fokus supaya keyboard berfungsi
 ipcMain.handle("island:focusable", (_event, focusable) => {
@@ -438,6 +534,8 @@ const tempDir = () => path.join(app.getPath("temp"), "dynamic-island-temp");
 // startDrag WAJIB punya ikon yang tidak kosong, jadi ikonnya disimpan saat file masuk
 const tempIcons = new Map(); // path -> NativeImage
 
+const { promises: fsPromises } = require("fs");
+
 const insideTemp = (p) =>
   typeof p === "string" && path.resolve(p).startsWith(tempDir() + path.sep);
 
@@ -458,12 +556,19 @@ async function rememberIcon(dest) {
   }
 }
 
-function dirSize(p) {
-  const st = fs.statSync(p);
-  if (!st.isDirectory()) return st.size;
-  return fs
-    .readdirSync(p)
-    .reduce((sum, n) => sum + dirSize(path.join(p, n)), 0);
+async function dirSizeAsync(p) {
+  try {
+    const st = await fsPromises.stat(p);
+    if (!st.isDirectory()) return st.size;
+    const entries = await fsPromises.readdir(p);
+    let total = 0;
+    for (const n of entries) {
+      total += await dirSizeAsync(path.join(p, n));
+    }
+    return total;
+  } catch {
+    return 0;
+  }
 }
 
 function clearTemp() {
@@ -490,11 +595,12 @@ ipcMain.handle("temp:save", async (_event, name, bytes) => {
 // Cara baru: renderer mengirim path asli, main yang menyalin (file ATAU folder)
 ipcMain.handle("temp:add-path", async (_event, src) => {
   try {
-    const st = fs.statSync(src);
+    const st = await fsPromises.stat(src);
     const dest = tempSlot(path.basename(src));
-    fs.cpSync(src, dest, { recursive: true });
+    await fsPromises.cp(src, dest, { recursive: true });
     await rememberIcon(dest);
-    return { path: dest, isDir: st.isDirectory(), size: dirSize(dest) };
+    const size = await dirSizeAsync(dest);
+    return { path: dest, isDir: st.isDirectory(), size };
   } catch (e) {
     console.error("[temp:add-path]", e);
     return null;
@@ -563,6 +669,7 @@ if (gotLock)
     globalShortcut.register("Control+Alt+F", () => {
       if (win && !win.isDestroyed()) win.webContents.send("island:perf-toggle");
     });
+    globalShortcut.register("Control+Alt+Q", () => app.quit());
 
     // Pintasan global: buka island langsung ke pencarian aplikasi
     const searchKey = "Control+Alt+Space";

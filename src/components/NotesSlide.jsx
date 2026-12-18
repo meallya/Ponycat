@@ -23,12 +23,12 @@ export default function NotesSlide({
   const active = notes.find((n) => n.id === activeId) || notes[0]
 
   const begin = async (e) => {
-    if (document.activeElement === ref.current) return
+    if (document.activeElement === ref.current && document.hasFocus()) return
     e.preventDefault()
     await window.island?.setFocusable(true)
     const el = ref.current
     if (!el) return
-    el.focus()
+    el.focus({ preventScroll: true })
     el.setSelectionRange(el.value.length, el.value.length)
   }
 

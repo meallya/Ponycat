@@ -117,6 +117,26 @@ export default function App() {
   const dbg = useRef({});
   dbg.current = { expanded, hidden, pinned, hovered, zone, popup, slideId, fg };
 
+  // Helper to log scroll positions
+  const logScrollPositions = useCallback(() => {
+    const d = window.island?.debug;
+    if (!d) return;
+    const island = document.querySelector(".island");
+    const expandedFill = document.querySelector(".expanded-fill");
+    const panelViewport = document.querySelector(".panel-viewport");
+    const parts = [];
+    if (island) parts.push(`island scrollTop=${island.scrollTop} scrollLeft=${island.scrollLeft}`);
+    if (expandedFill)
+      parts.push(
+        `expanded-fill scrollTop=${expandedFill.scrollTop} scrollLeft=${expandedFill.scrollLeft}`,
+      );
+    if (panelViewport)
+      parts.push(
+        `panel-viewport scrollTop=${panelViewport.scrollTop} scrollLeft=${panelViewport.scrollLeft}`,
+      );
+    if (parts.length) d.log(`scroll ${parts.join(" | ")}`);
+  }, []);
+
   // 1) Heartbeat tiap 1 detik + hitungan frame rAF. Main process memakainya untuk
   //    membedakan: JS macet (tidak ada heartbeat) vs compositor/GPU macet (JS hidup,
   //    frame tidak bertambah). 2) Catat setiap pointerdown yang benar-benar sampai
@@ -137,6 +157,7 @@ export default function App() {
         frames,
         heapMB: Math.round((performance.memory?.usedJSHeapSize || 0) / 1048576),
       });
+      logScrollPositions();
     }, 1000);
     const down = (e) =>
       d.log(
@@ -148,7 +169,7 @@ export default function App() {
       clearInterval(beat);
       window.removeEventListener("pointerdown", down, true);
     };
-  }, []);
+  }, [logScrollPositions]);
 
   // Catat setiap perubahan state penting (supaya terlihat state mana yang tersangkut)
   useEffect(() => {
