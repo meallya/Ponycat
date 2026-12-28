@@ -33,13 +33,18 @@ export function createAdzanPlayer({ command, onChange }) {
     current = name;
     // Dikirim tanpa melihat status: status dari Windows bisa telat beberapa detik
     command?.("pause");
-    audio = new Audio(src);
-    audio.volume = 1;
-    audio.onended = finish;
-    audio.onerror = finish;
-    onChange?.(name);
-    const p = audio.play();
-    if (p && typeof p.catch === "function") p.catch(finish);
+    try {
+      audio = new Audio(src);
+      audio.volume = 1;
+      audio.onended = finish;
+      audio.onerror = finish;
+      onChange?.(name);
+      const p = audio.play();
+      if (p && typeof p.catch === "function") p.catch(finish);
+    } catch {
+      // Resume pemutar yang sudah di-pause meski Audio/play gagal secara sinkron.
+      finish();
+    }
     return true;
   };
 

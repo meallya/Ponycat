@@ -1,7 +1,9 @@
 const { spawn } = require('child_process')
 const { EventEmitter } = require('events')
+const fs = require('fs')
 const path = require('path')
 const readline = require('readline')
+const { app } = require('electron')
 
 // Notifikasi contoh untuk mode demo (npm run demo): melihat tampilan slide Notifikasi
 // tanpa izin Windows. Waktunya dibuat relatif terhadap sekarang.
@@ -21,6 +23,7 @@ class NotifBridge extends EventEmitter {
     this.stopped = false
     this.restarts = 0
     this.startedAt = 0
+    this.restartTimer = null
   }
 
   start() {
@@ -34,40 +37,84 @@ class NotifBridge extends EventEmitter {
   }
 
   spawnHelper() {
-    const script = path.join(__dirname, 'notifs.ps1').replace('app.asar', 'app.asar.unpacked')
+    if (this.stopped || this.proc) return
+    const script = app.isPackaged
+      ? path.join(process.resourcesPath, 'app.asar.unpacked', 'electron', 'notifs.ps1')
+      : path.join(__dirname, 'notifs.ps1')
     this.startedAt = Date.now()
-    this.proc = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
-      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
-    )
+    if (!fs.existsSync(script)) {
+      this.reportHelperError(new Error(`Helper PowerShell tidak ditemukan: ${script}`))
+      this.scheduleRestart()
+      return
+    }
 
-    const rl = readline.createInterface({ input: this.proc.stdout })
+    let proc
+    try {
+      proc = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+      )
+    } catch (error) {
+      this.reportHelperError(error)
+      this.scheduleRestart()
+      return
+    }
+    this.proc = proc
+
+    const rl = readline.createInterface({ input: proc.stdout })
     rl.on('line', (raw) => {
-      const line = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
+      const line = raw.replace(/^\uFEFF/, '').trim()
+      if (!line) return
       try {
         const data = JSON.parse(line)
         this.last = data
         this.emit('update', data)
-      } catch {
-        // ignore
+      } catch (error) {
+        console.error('[notifs] JSON helper tidak valid:', error.message)
       }
     })
 
-    this.proc.stderr.on('data', (d) => console.error('[notifs]', String(d).trim()))
-    this.proc.stdin.on('error', () => {})
+    proc.stderr.on('data', (d) => console.error('[notifs]', String(d).trim()))
+    proc.stdin.on('error', () => {})
+
+    proc.on('error', (error) => {
+      console.error('[notifs] gagal menjalankan helper:', error.message)
+      if (this.proc === proc) this.proc = null
+      this.reportHelperError(error)
+      this.scheduleRestart()
+    })
 
     // Jalankan lagi dengan jeda yang makin panjang; jangan menyerah (lihat media.js)
-    this.proc.on('exit', () => {
+    proc.on('exit', (code, signal) => {
+      if (this.proc !== proc) return
       this.proc = null
       if (this.stopped) return
-      if (Date.now() - this.startedAt > 60000) this.restarts = 0
-      this.restarts += 1
-      const delay = Math.min(3000 * 2 ** Math.min(this.restarts - 1, 4), 30000)
-      setTimeout(() => {
-        if (!this.stopped && !this.proc) this.spawnHelper()
-      }, delay)
+      if (code !== 0) this.reportHelperError(new Error(`Helper berhenti (code=${code}, signal=${signal || 'none'})`))
+      this.scheduleRestart()
     })
+  }
+
+  reportHelperError(error) {
+    this.last = {
+      ok: false,
+      error: 'helper_unavailable',
+      message: 'Helper notifikasi Windows tidak dapat dijalankan.',
+      detail: String(error?.message || error),
+      items: [],
+    }
+    this.emit('update', this.last)
+  }
+
+  scheduleRestart() {
+    if (this.stopped || this.restartTimer) return
+    if (Date.now() - this.startedAt > 60000) this.restarts = 0
+    this.restarts += 1
+    const delay = Math.min(3000 * 2 ** Math.min(this.restarts - 1, 4), 30000)
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null
+      if (!this.stopped && !this.proc) this.spawnHelper()
+    }, delay)
   }
 
   // ---------- Mode demo ----------
@@ -102,6 +149,10 @@ class NotifBridge extends EventEmitter {
 
   stop() {
     this.stopped = true
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer)
+      this.restartTimer = null
+    }
     if (this.proc) {
       try {
         this.proc.kill()

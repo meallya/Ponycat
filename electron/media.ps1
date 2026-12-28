@@ -39,12 +39,23 @@ if ($null -eq $manager) {
     exit 0
 }
 
-# Utamakan session yang sedang Playing, kalau tidak ada pakai session aktif Windows
+# Adzan Ponycat dan sesi media Electron tidak termasuk pemutar musik eksternal.
+function Test-IsIgnoredSession($session) {
+    if ($null -eq $session) { return $false }
+    $appId = [string]$session.SourceAppUserModelId
+    return $appId -imatch 'ponycat|electron'
+}
+
+# Utamakan session eksternal yang sedang Playing, kalau tidak ada pakai session aktif Windows
 function Get-ActiveSession {
     foreach ($s in $manager.GetSessions()) {
-        if ($s.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') { return $s }
+        if (Test-IsIgnoredSession $s) { continue }
+        if ($s.GetPlaybackInfo().PlaybackStatus.ToString() -ne 'Playing') { continue }
+        return $s
     }
-    return $manager.GetCurrentSession()
+    $current = $manager.GetCurrentSession()
+    if (Test-IsIgnoredSession $current) { return $null }
+    return $current
 }
 
 function Get-Thumbnail($props) {
@@ -126,13 +137,14 @@ while ($true) {
             } elseif ($cmd -eq 'pause') {
                 $pausedIds = @()
                 foreach ($x in $manager.GetSessions()) {
-                    if ($x.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') {
-                        [void](Await ($x.TryPauseAsync()) ([bool]))
-                        $pausedIds += $x.SourceAppUserModelId
-                    }
+                    if (Test-IsIgnoredSession $x) { continue }
+                    if ($x.GetPlaybackInfo().PlaybackStatus.ToString() -ne 'Playing') { continue }
+                    [void](Await ($x.TryPauseAsync()) ([bool]))
+                    $pausedIds += $x.SourceAppUserModelId
                 }
             } elseif ($cmd -eq 'resume') {
                 foreach ($x in $manager.GetSessions()) {
+                    if (Test-IsIgnoredSession $x) { continue }
                     if ($pausedIds -contains $x.SourceAppUserModelId) {
                         [void](Await ($x.TryPlayAsync()) ([bool]))
                     }
@@ -156,6 +168,7 @@ while ($true) {
     # --- baca status musik ---
     try {
         $s = Get-ActiveSession
+        if (Test-IsIgnoredSession $s) { $s = $null }
         if ($null -eq $s) {
             if ($lastKey -ne 'none') {
                 Emit ([ordered]@{ hasSession = $false })
