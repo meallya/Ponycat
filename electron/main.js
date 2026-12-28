@@ -8,7 +8,9 @@ const {
   globalShortcut,
   nativeImage,
   powerMonitor,
+  dialog,
 } = require("electron");
+const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -112,6 +114,108 @@ function applyAutostart() {
     });
   } catch (e) {
     console.warn("[autostart]", e.message);
+  }
+}
+
+async function uninstallApp() {
+  const previousAutostartPref = loadPrefs().autostart;
+  let previousOpenAtLogin = previousAutostartPref !== false;
+  try {
+    previousOpenAtLogin = app.getLoginItemSettings().openAtLogin;
+  } catch {}
+
+  const restoreAutostart = () => {
+    try {
+      app.setLoginItemSettings({
+        openAtLogin: previousOpenAtLogin,
+        args: ["--autostart"],
+      });
+    } catch (e) {
+      console.warn("[autostart] gagal mengembalikan status:", e.message);
+    }
+    savePrefs({ autostart: previousAutostartPref });
+  };
+
+  try {
+    app.setLoginItemSettings({ openAtLogin: false });
+  } catch (e) {
+    console.warn("[autostart] gagal dimatikan sebelum uninstall:", e.message);
+  }
+  savePrefs({ autostart: false });
+
+  let uninstallerPath;
+  try {
+    uninstallerPath = path.join(
+      path.dirname(app.getPath("exe")),
+      "Uninstall Ponycat.exe",
+    );
+  } catch (error) {
+    restoreAutostart();
+    dialog.showErrorBox(
+      "Uninstall Ponycat",
+      `Tidak dapat menemukan folder instalasi Ponycat.\n\n${error.message}`,
+    );
+    return;
+  }
+
+  if (!fs.existsSync(uninstallerPath)) {
+    restoreAutostart();
+    dialog.showErrorBox(
+      "Uninstall Ponycat",
+      `Uninstaller tidak ditemukan di folder instalasi:\n${uninstallerPath}`,
+    );
+    return;
+  }
+
+  let response;
+  try {
+    ({ response } = await dialog.showMessageBox({
+      type: "question",
+      buttons: ["Batal", "Uninstall"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Uninstall Ponycat? Catatan, todo, dan pengaturan tetap disimpan.",
+    }));
+  } catch (error) {
+    restoreAutostart();
+    dialog.showErrorBox(
+      "Uninstall Ponycat",
+      `Dialog konfirmasi uninstall gagal dibuka.\n\n${error.message}`,
+    );
+    return;
+  }
+
+  if (response !== 1) {
+    restoreAutostart();
+    return;
+  }
+
+  const handleSpawnError = (error) => {
+    restoreAutostart();
+    dialog.showErrorBox(
+      "Uninstall Ponycat",
+      `Uninstaller gagal dijalankan.\n\n${error.message}`,
+    );
+  };
+
+  try {
+    const child = spawn(uninstallerPath, ["/S"], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.once("error", handleSpawnError);
+    child.once("spawn", () => {
+      try {
+        child.unref();
+      } catch (error) {
+        handleSpawnError(error);
+        return;
+      }
+      setTimeout(() => app.quit(), 500);
+    });
+  } catch (error) {
+    handleSpawnError(error);
   }
 }
 
@@ -384,6 +488,10 @@ function createTray() {
         applyAutostart();
       },
     });
+    items.push(
+      { type: "separator" },
+      { label: "Uninstall Ponycat", click: () => uninstallApp() },
+    );
   }
   items.push(
     { type: "separator" },
