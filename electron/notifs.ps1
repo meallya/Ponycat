@@ -52,9 +52,21 @@ try {
     while ($true) { Start-Sleep -Seconds 60 }
 }
 
-$listener = [Windows.UI.Notifications.Management.UserNotificationListener]::Current
-$access = Await ($listener.RequestAccessAsync()) ([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus])
-$accessName = $access.ToString()
+try {
+    $listener = [Windows.UI.Notifications.Management.UserNotificationListener]::Current
+} catch {
+    Emit ([ordered]@{ ok = $false; error = 'api_unavailable'; items = @() })
+    [Console]::Error.WriteLine("UserNotificationListener.Current gagal: $($_.Exception.Message)")
+    while ($true) { Start-Sleep -Seconds 60 }
+}
+
+try {
+    $access = Await ($listener.RequestAccessAsync()) ([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus])
+    $accessName = if ($null -eq $access) { 'Unknown' } else { $access.ToString() }
+} catch {
+    $accessName = 'Unknown'
+    [Console]::Error.WriteLine("RequestAccessAsync gagal: $($_.Exception.Message)")
+}
 
 if ($accessName -ne 'Allowed') {
     Emit ([ordered]@{
@@ -95,8 +107,13 @@ while ($true) {
     try {
         if ($accessName -ne 'Allowed') {
             Start-Sleep -Seconds 5
-            $access = Await ($listener.RequestAccessAsync()) ([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus])
-            $accessName = $access.ToString()
+            try {
+                $access = Await ($listener.RequestAccessAsync()) ([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus])
+                $accessName = if ($null -eq $access) { 'Unknown' } else { $access.ToString() }
+            } catch {
+                $accessName = 'Unknown'
+                [Console]::Error.WriteLine("RequestAccessAsync gagal: $($_.Exception.Message)")
+            }
             if ($accessName -ne 'Allowed') {
                 Emit ([ordered]@{ ok = $false; error = 'access_denied'; access = $accessName; items = @() })
                 Start-Sleep -Seconds 10

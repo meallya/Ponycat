@@ -28,6 +28,15 @@ export default function NotifAppsSlide({ items, meta, onDismiss, onClear }) {
     )
   }
 
+  if (meta && meta.ok === false && meta.error === 'helper_unavailable') {
+    return (
+      <div className="empty">
+        <div>Helper notifikasi tidak dapat dijalankan</div>
+        <small>{meta.message || 'Periksa instalasi aplikasi dan coba buka ulang.'}</small>
+      </div>
+    )
+  }
+
   if (!items?.length) {
     return (
       <div className="empty">

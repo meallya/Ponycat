@@ -109,6 +109,8 @@ export default function App() {
   const dwell = useRef(null);
   const leaveTimer = useRef(null);
   const saveTimer = useRef(null);
+  const seenNotifIds = useRef(new Set());
+  const notifErrorSeen = useRef(null);
   const live = useRef({});
   live.current = { hovered, pinned, notes, expanded, activeNoteId, zone };
 
@@ -433,28 +435,39 @@ export default function App() {
 
   /* Notifikasi Windows (real) */
   useEffect(() => {
+    const api = window.island?.notifs;
     let off = () => {};
-    window.island?.notifs?.get?.().then((data) => {
+    const applyData = (data) => {
       if (!data) return;
       setNotifMeta({
         ok: !!data.ok,
         error: data.error || null,
         message: data.message,
       });
-      if (Array.isArray(data.items)) setNotifs(data.items);
-    });
-    off =
-      window.island?.notifs?.onUpdate?.((data) => {
-        if (!data) return;
-        setNotifMeta({
-          ok: !!data.ok,
-          error: data.error || null,
-          message: data.message,
-        });
-        if (Array.isArray(data.items)) setNotifs(data.items);
-      }) || (() => {});
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (Array.isArray(data.items)) setNotifs(items);
+
+      let hasNew = false;
+      for (const item of items) {
+        if (item?.id === undefined || item?.id === null) continue;
+        const id = String(item.id);
+        if (seenNotifIds.current.has(id)) continue;
+        seenNotifIds.current.add(id);
+        hasNew = true;
+      }
+
+      const error = data.ok === false ? data.error || null : null;
+      const newlyUnavailable =
+        ['access_denied', 'api_unavailable', 'helper_unavailable'].includes(error) &&
+        notifErrorSeen.current !== error;
+      notifErrorSeen.current = error;
+      if (hasNew || newlyUnavailable) attention('notif');
+    };
+
+    off = api?.onUpdate?.(applyData) || (() => {});
+    Promise.resolve(api?.get?.()).then(applyData).catch(() => {});
     return () => off();
-  }, []);
+  }, [attention]);
 
   /* Notes */
   useEffect(() => {
