@@ -117,7 +117,7 @@ function applyAutostart() {
   }
 }
 
-async function uninstallApp() {
+function uninstallApp() {
   const previousAutostartPref = loadPrefs().autostart;
   let previousOpenAtLogin = previousAutostartPref !== false;
   try {
@@ -167,29 +167,6 @@ async function uninstallApp() {
     return;
   }
 
-  let response;
-  try {
-    ({ response } = await dialog.showMessageBox({
-      type: "question",
-      buttons: ["Batal", "Uninstall"],
-      defaultId: 0,
-      cancelId: 0,
-      message: "Uninstall Ponycat? Catatan, todo, dan pengaturan tetap disimpan.",
-    }));
-  } catch (error) {
-    restoreAutostart();
-    dialog.showErrorBox(
-      "Uninstall Ponycat",
-      `Dialog konfirmasi uninstall gagal dibuka.\n\n${error.message}`,
-    );
-    return;
-  }
-
-  if (response !== 1) {
-    restoreAutostart();
-    return;
-  }
-
   const handleSpawnError = (error) => {
     restoreAutostart();
     dialog.showErrorBox(
@@ -199,20 +176,26 @@ async function uninstallApp() {
   };
 
   try {
-    const child = spawn(uninstallerPath, ["/S"], {
+    const child = spawn(uninstallerPath, [], {
       detached: true,
       stdio: "ignore",
-      windowsHide: true,
     });
-    child.once("error", handleSpawnError);
+    let settled = false;
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      handleSpawnError(error);
+    });
     child.once("spawn", () => {
+      if (settled) return;
       try {
         child.unref();
+        settled = true;
+        app.quit();
       } catch (error) {
+        settled = true;
         handleSpawnError(error);
-        return;
       }
-      setTimeout(() => app.quit(), 500);
     });
   } catch (error) {
     handleSpawnError(error);
